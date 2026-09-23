@@ -16,6 +16,8 @@ A shared USC course-data service that students can use through an MCP-compatible
 
 ## Specification
 
+- [Student workflow, MCP role, and current implementation boundaries](docs/project-overview.md)
+
 - [Architecture and boundaries](docs/architecture.md)
 - [Tool contracts](docs/tool-contracts.md)
 - [Runtime assistant system prompt](prompts/scheduling-assistant.system.md)
