@@ -2,6 +2,8 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import { z } from "zod";
 import {
   constraints as constraintsSchema,
+  courseCode,
+  termCode,
   inputs,
   type Course,
   type Section,
@@ -63,9 +65,9 @@ async function tool<T>(
   return value;
 }
 const savedSchema = z.object({
-  term: z.number().int(),
-  codes: z.array(z.string()).max(20),
-  ids: z.array(z.string()).max(100),
+  term: termCode,
+  codes: z.array(courseCode).max(20),
+  ids: z.array(z.string().regex(/^\d{5}$/)).max(100),
   constraints: constraintsSchema,
   version: z.string().uuid().optional(),
   removed_courses: removedCoursesSchema.optional(),
@@ -122,6 +124,11 @@ export function App() {
     state: ReviewState<Envelope<Validation>>;
   }>();
   const [validationAttempt, setValidationAttempt] = useState(0);
+  const [startupAttempt, setStartupAttempt] = useState(0);
+  const [startupError, setStartupError] = useState("");
+  const [ignoreSaved, setIgnoreSaved] = useState(false);
+  const [recoverLatest, setRecoverLatest] = useState(false);
+  const [savedSelection, setSavedSelection] = useState<string[]>([]);
   const validationInput = JSON.stringify({
     term_code: term,
     snapshot_version: version,
@@ -247,23 +254,53 @@ export function App() {
   }
   useEffect(() => {
     let active = true;
+    const controller = new AbortController();
+    canSave.current = false;
+    setReady(false);
+    setStartupError("");
     void (async () => {
       try {
+        const stored = ignoreSaved ? null : await readPreferences();
+        const restored = savedSchema.safeParse(stored);
+        if (stored != null && !restored.success)
+          throw new Error(
+            "The saved plan could not be read. Its stored copy has been kept; start a new local plan to replace it.",
+          );
+        if (active)
+          setSavedSelection(restored.success ? restored.data.ids : []);
         const list = await tool<
           { term_code: number; snapshot_version: string }[]
-        >("list_terms", {});
-        const restored = savedSchema.safeParse(await readPreferences());
+        >("list_terms", {}, controller.signal);
+        if (!list.data.length)
+          throw new Error(
+            "No semester snapshots are cached. Import a course snapshot into the local backend, then retry loading.",
+          );
         const chosen = restored.success
           ? restored.data.term
-          : (list.data[0]?.term_code ?? 20263);
-        const pinned = restored.success
-          ? restored.data.version
-          : list.data.find((t) => t.term_code === chosen)?.snapshot_version;
+          : list.data[0]!.term_code;
+        if (!list.data.some((t) => t.term_code === chosen))
+          throw new Error(
+            "Your saved semester is not available in this backend. Its saved sections have been kept.",
+          );
+        const pinned =
+          restored.success && !recoverLatest
+            ? restored.data.version
+            : list.data.find((t) => t.term_code === chosen)?.snapshot_version;
         const data = await retrieve(
           restored.success ? restored.data.codes : [],
           chosen,
           pinned,
+          controller.signal,
         );
+        if (
+          restored.success &&
+          restored.data.ids.some(
+            (id) => !data.sections.some((s) => s.id === id),
+          )
+        )
+          throw new Error(
+            "Some saved sections are missing from this snapshot. The saved plan has been kept unchanged.",
+          );
         if (!active) return;
         canSave.current = true;
         setTerms(list.data);
@@ -274,26 +311,22 @@ export function App() {
         setMeta(data.meta);
         if (restored.success) {
           setRemovedCourses(restored.data.removed_courses ?? []);
-          setIds(
-            restored.data.ids.filter((id) =>
-              data.sections.some((s) => s.id === id),
-            ),
-          );
+          setIds(restored.data.ids);
           setConstraints(restored.data.constraints);
         }
+        setReady(true);
       } catch (e) {
         if (active)
-          setError(
-            `Cannot load course data. Start the local backend with npm run dev. ${e instanceof Error ? e.message : ""}`,
+          setStartupError(
+            `Cannot load the planner. Check that the local backend is running with npm run dev. ${e instanceof Error ? e.message : ""}`,
           );
-      } finally {
-        if (active) setReady(true);
       }
     })();
     return () => {
       active = false;
+      controller.abort();
     };
-  }, []);
+  }, [startupAttempt, ignoreSaved, recoverLatest]);
   useEffect(() => {
     if (
       !ready ||
@@ -620,7 +653,9 @@ export function App() {
           </label>
           <select
             id="term"
-            disabled={busy || refreshing || coursebinBusy || coursebinRunning}
+            disabled={
+              !ready || busy || refreshing || coursebinBusy || coursebinRunning
+            }
             value={term}
             onChange={(e) => {
               const t = Number(e.target.value);
@@ -652,6 +687,52 @@ export function App() {
         </div>
       </header>
       <main>
+        {!ready && (
+          <section className="panel" aria-label="Planner connection">
+            {startupError ? (
+              <>
+                <p role="alert">{startupError}</p>
+                {!!savedSelection.length && (
+                  <p>Saved section IDs: {savedSelection.join(", ")}</p>
+                )}
+                <button onClick={() => setStartupAttempt((n) => n + 1)}>
+                  Retry loading
+                </button>{" "}
+                {!!savedSelection.length && (
+                  <button
+                    className="outline"
+                    onClick={() => {
+                      setRecoverLatest(true);
+                      setStartupAttempt((n) => n + 1);
+                    }}
+                  >
+                    Recover using latest stored data
+                  </button>
+                )}{" "}
+                <button
+                  className="outline"
+                  onClick={() => {
+                    setIgnoreSaved(true);
+                    setStartupAttempt((n) => n + 1);
+                  }}
+                >
+                  Start a new local plan
+                </button>
+                <p className="muted">
+                  Starting a new plan replaces saved choices only after course
+                  data loads successfully.
+                </p>
+              </>
+            ) : (
+              <p role="status">Loading course data and your saved plan…</p>
+            )}
+          </section>
+        )}
+        {error && (
+          <div role="alert" className="alert error">
+            {error}
+          </div>
+        )}
         <CoursebinLog
           onReport={setCoursebinReport}
           onBusy={setCoursebinRunning}
@@ -711,7 +792,9 @@ export function App() {
                 : [];
             })}
             ready={ready && !busy}
-            disabled={refreshing || coursebinBusy || coursebinRunning}
+            disabled={
+              !ready || busy || refreshing || coursebinBusy || coursebinRunning
+            }
             onPrompt={(text) => {
               setAlertPrompt({ id: crypto.randomUUID(), text });
               setView("chat");
@@ -815,7 +898,9 @@ export function App() {
           </section>
           <fieldset
             className="planner-editor"
-            disabled={refreshing || coursebinBusy || coursebinRunning}
+            disabled={
+              !ready || busy || refreshing || coursebinBusy || coursebinRunning
+            }
           >
             <div className="intro">
               <div>
@@ -834,11 +919,6 @@ export function App() {
                 Export for my assistant ↗
               </button>
             </div>
-            {error && (
-              <div role="alert" className="alert error">
-                {error}
-              </div>
-            )}
             {notice && (
               <div role="status" className="alert">
                 {notice}
