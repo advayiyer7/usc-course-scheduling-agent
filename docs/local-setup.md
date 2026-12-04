@@ -91,10 +91,8 @@ mail, authentication profiles or database files to Git.
 Extract the extension ZIP and use **Load unpacked** in Chrome. The companion still
 requires the source checkout, Node.js and the documented per-user installer; the
 extension ZIP is not a native installer. Rebuilding a revision does not overwrite
-an existing release archive. See `docs/release-readiness.md` for verified scope and
+an existing release archive. See [release readiness](release-readiness.md) for verified scope and
 remaining external launch checks.
-
-
 `npm run smoke:pilot` starts a disposable in-memory catalog and verifies the built
 page/assets plus real REST/MCP transport and schedule validation. It makes no live
 USC, mail or inference requests. For manual browser QA, `npm run preview:fixture`
