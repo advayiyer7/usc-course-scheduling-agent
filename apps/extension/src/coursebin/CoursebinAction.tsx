@@ -260,16 +260,27 @@ export function CoursebinLog({
   useEffect(() => {
     if (!available()) return;
     let mounted = true;
+    let polling = false;
+    let requested = false;
     const refresh = async () => {
+      if (!mounted) return;
+      requested = true;
+      if (polling) return;
+      polling = true;
       try {
-        const value = await request({ method: "status" });
-        if (mounted) {
-          busyRef.current(value.active ?? false);
-          if (value.report)
-            reportRef.current(coursebinReport.parse(value.report));
-        }
+        do {
+          requested = false;
+          const value = await request({ method: "status" });
+          if (mounted) {
+            busyRef.current(value.active ?? false);
+            if (value.report)
+              reportRef.current(coursebinReport.parse(value.report));
+          }
+        } while (mounted && requested);
       } catch {
         /* Explicit actions show connection errors; background recovery is read-only. */
+      } finally {
+        polling = false;
       }
     };
     const changed = (
