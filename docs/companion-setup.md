@@ -83,6 +83,8 @@ The installer refuses to overwrite or delete an unrelated, modified, or linked r
 | Signed in but AI requests fail | Check Codex entitlement, organization approval, network connectivity and account usage limits. |
 | Reinstall/uninstall reports a collision | Review the exact path in the error; the installer will preserve files it cannot identify as its own. |
 
+The companion serializes profile-lock recovery so simultaneous browser windows cannot both start against one account profile. An existing live process keeps the lock. A malformed lock or a leftover `~/.usc-course-planner/companion.lock.guard` fails closed. After an abrupt crash, close all planner connections and verify that the PID recorded in the guard is no longer running before removing that guard file; never remove a live process's lock. Normal shutdown removes the owned lock after the runtime exits.
+
 The installer tests use temporary directories and a synthetic host to check macOS/Linux path selection, shell argument forwarding, ownership and uninstall behavior. Real Chrome native-host operation and account sign-in must be verified with the complete companion build; passing installer tests alone does not establish end-to-end compatibility.
 
 ### Refreshing plans after edits

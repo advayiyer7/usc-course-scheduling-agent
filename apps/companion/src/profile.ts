@@ -9,7 +9,7 @@ import {
 } from "node:fs/promises";
 import { join } from "node:path";
 
-async function privateDirectory(path: string): Promise<void> {
+export async function ensurePrivateDirectory(path: string): Promise<void> {
   await mkdir(path, { recursive: true, mode: 0o700 });
   const info = await lstat(path);
   if (
@@ -29,11 +29,11 @@ export async function prepareRuntimeProfile(
   profile: string,
   configuration: string,
 ) {
-  await privateDirectory(profile);
+  await ensurePrivateDirectory(profile);
   const workspace = join(profile, "workspace");
   const codexHome = join(profile, "codex");
-  await privateDirectory(workspace);
-  await privateDirectory(codexHome);
+  await ensurePrivateDirectory(workspace);
+  await ensurePrivateDirectory(codexHome);
   const configPath = join(codexHome, "config.toml");
   try {
     const info = await lstat(configPath);
