@@ -16,6 +16,7 @@ export interface CourseTools {
 export class McpCourseTools implements CourseTools {
   private client: Client | undefined;
   private ready: Promise<Client> | undefined;
+  private closed = false;
   constructor(private endpoint = "http://127.0.0.1:3000/mcp") {
     const url = new URL(endpoint);
     if (
@@ -30,9 +31,17 @@ export class McpCourseTools implements CourseTools {
       throw new Error("The local pilot only supports the local course service");
   }
   private async connect() {
+    if (this.closed)
+      throw new Error("Course connection is closed. Reconnect the companion.");
     this.ready ??= (async () => {
       const client = new Client({ name: "usc-companion", version: "0.2.0" });
       this.client = client;
+      client.onclose = () => {
+        if (this.client === client) {
+          this.client = undefined;
+          this.ready = undefined;
+        }
+      };
       try {
         await client.connect(
           new StreamableHTTPClientTransport(new URL(this.endpoint), {
@@ -47,10 +56,17 @@ export class McpCourseTools implements CourseTools {
               }),
           }),
         );
+        if (this.closed || this.client !== client) {
+          await client.close().catch(() => {});
+          throw new Error("Course connection closed during startup");
+        }
         return client;
       } catch {
         await client.close().catch(() => {});
-        this.ready = undefined;
+        if (this.client === client) {
+          this.client = undefined;
+          this.ready = undefined;
+        }
         throw new Error(
           "Start the local course service with npm run dev, then try again.",
         );
@@ -63,7 +79,11 @@ export class McpCourseTools implements CourseTools {
     const { tools } = await client.listTools({}, { timeout: 15000 });
     // Only expose our fixed contract, regardless of what a server advertises.
     const allowed = tools.filter((t) => Object.hasOwn(inputs, t.name));
-    if (allowed.length !== Object.keys(inputs).length)
+    if (
+      allowed.length !== Object.keys(inputs).length ||
+      new Set(allowed.map((tool) => tool.name)).size !==
+        Object.keys(inputs).length
+    )
       throw new Error(
         "Course service tool versions do not match this companion",
       );
@@ -72,7 +92,9 @@ export class McpCourseTools implements CourseTools {
         type: "function",
         name: t.name,
         description: t.description ?? t.name,
-        inputSchema: t.inputSchema,
+        inputSchema: z.toJSONSchema(inputs[t.name as ToolName], {
+          io: "input",
+        }),
         deferLoading: false,
       })),
       {
@@ -100,13 +122,21 @@ export class McpCourseTools implements CourseTools {
       throw new Error(
         "The course service rejected this request. Check semester, snapshot, and section IDs.",
       );
-    if (JSON.stringify(result.structuredContent).length > 450000)
+    const serialized = JSON.stringify(result.structuredContent);
+    if (!serialized)
+      throw new Error("Course service returned an invalid response");
+    if (Buffer.byteLength(serialized, "utf8") > 450000)
       throw new Error("Tool result too large; narrow the search");
-    return successEnvelope.parse(result.structuredContent);
+    const parsedResult = successEnvelope.safeParse(result.structuredContent);
+    if (!parsedResult.success)
+      throw new Error("Course service returned an invalid response");
+    return parsedResult.data;
   }
   async close() {
-    await this.client?.close();
+    this.closed = true;
+    const client = this.client;
     this.ready = undefined;
     this.client = undefined;
+    await client?.close();
   }
 }
