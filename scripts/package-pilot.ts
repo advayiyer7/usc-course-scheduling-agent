@@ -95,6 +95,21 @@ export async function packagePilot(root = process.cwd()) {
       "Private/runtime files are tracked; review before packaging",
     );
   const revision = (await git("rev-parse", "HEAD")).stdout.trim();
+  // Rebuild here so an ignored, stale build can never be labeled as current HEAD.
+  await exec(
+    process.platform === "win32" ? "npm.cmd" : "npm",
+    ["run", "build"],
+    { cwd: root, maxBuffer: 4_000_000 },
+  );
+  if (
+    (await git("rev-parse", "HEAD")).stdout.trim() !== revision ||
+    (
+      await git("status", "--porcelain", "--untracked-files=normal")
+    ).stdout.trim()
+  )
+    throw new Error(
+      "Source changed while packaging; commit and retry from a clean checkout",
+    );
   const build = resolve(root, "apps/extension/build");
   const files = await extensionFiles(build);
   const output = resolve(root, "work/releases", revision.slice(0, 12));

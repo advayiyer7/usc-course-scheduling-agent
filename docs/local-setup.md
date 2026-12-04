@@ -82,7 +82,7 @@ The current cache holds two immutable dataset versions in one process. Cursors a
 ## Package an invited local pilot
 
 From a clean, committed checkout, run `npm run check` then `npm run package:pilot`.
-The package command writes an unpacked-extension ZIP, a committed-source archive,
+The package command rebuilds the committed sources, then writes an unpacked-extension ZIP, a committed-source archive,
 SHA-256 checksums and revision metadata under ignored `work/releases/<revision>`.
 It rejects linked files, source maps, unexpected build contents and missing script
 references. The source archive excludes untracked local state; never add private
@@ -93,3 +93,12 @@ requires the source checkout, Node.js and the documented per-user installer; the
 extension ZIP is not a native installer. Rebuilding a revision does not overwrite
 an existing release archive. See `docs/release-readiness.md` for verified scope and
 remaining external launch checks.
+
+
+`npm run smoke:pilot` starts a disposable in-memory catalog and verifies the built
+page/assets plus real REST/MCP transport and schedule validation. It makes no live
+USC, mail or inference requests. For manual browser QA, `npm run preview:fixture`
+serves fictional TEST100/TEST200 at port 3000; stop your regular backend first.
+The fixture catalog is never written to your real database. Close this server
+before returning to real semester planning. CI runs the same smoke and uploads
+revision-specific pilot packages only after both database test runs pass.
