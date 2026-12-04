@@ -54,6 +54,10 @@ Set `DATABASE_URL=postgres://usc:usc@127.0.0.1:5432/usc` in `.env`, ingest/impor
 
 The worker drains user-requested, coalesced refresh jobs and automatically reconciles cached current/upcoming semesters every 24 hours while it is running. The interval and eligible terms are configurable; see [semester cache and scheduled refreshes](semester-cache.md). Full and targeted refreshes share the same upstream request budget, and failures preserve the previous good snapshot. An empty cache needs an initial import/ingestion or an explicit configured term. Automatic discovery of newly published semesters, authoritative active/archive classification, snapshot retention/pruning, and a hosted worker remain follow-up work.
 
+## Local diagnostics
+
+Run `npm run doctor` after starting the backend. It checks the Node version, local configuration, built extension/companion files, backend connection, and whether any semester is cached. It does not open a second database process, contact USC, send mail, print credentials, or make AI requests. A warning about AI means sign-in/conversation verification is still manual. Set `API_URL` only to a loopback HTTP origin when using a non-default backend port.
+
 ## Verification
 
 ```sh
@@ -74,3 +78,25 @@ Component checks can pass for the [reviewed Fall 2026 pilot profiles](component-
 CI runs fixture-backed tests against both PGlite and a dedicated PostgreSQL `usc_test` database. To repeat PostgreSQL tests locally, set `TEST_DATABASE_URL` to that dedicated test database; tests use isolated temporary schemas and remove only those schemas.
 
 The current cache holds two immutable dataset versions in one process. Cursors are signed with a process-local key, so restart or a future different replica requires restarting pagination. Replica-shared cursors and distributed client quotas must be designed before horizontal deployment.
+
+## Package an invited local pilot
+
+From a clean, committed checkout, run `npm run check` then `npm run package:pilot`.
+The package command rebuilds the committed sources, then writes an unpacked-extension ZIP, a committed-source archive,
+SHA-256 checksums and revision metadata under ignored `work/releases/<revision>`.
+It rejects linked files, source maps, unexpected build contents and missing script
+references. The source archive excludes untracked local state; never add private
+mail, authentication profiles or database files to Git.
+
+Extract the extension ZIP and use **Load unpacked** in Chrome. The companion still
+requires the source checkout, Node.js and the documented per-user installer; the
+extension ZIP is not a native installer. Rebuilding a revision does not overwrite
+an existing release archive. See [release readiness](release-readiness.md) for verified scope and
+remaining external launch checks.
+`npm run smoke:pilot` starts a disposable in-memory catalog and verifies the built
+page/assets plus real REST/MCP transport and schedule validation. It makes no live
+USC, mail or inference requests. For manual browser QA, `npm run preview:fixture`
+serves fictional TEST100/TEST200 at port 3000; stop your regular backend first.
+The fixture catalog is never written to your real database. Close this server
+before returning to real semester planning. CI runs the same smoke and uploads
+revision-specific pilot packages only after both database test runs pass.

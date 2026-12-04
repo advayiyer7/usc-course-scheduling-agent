@@ -15,6 +15,7 @@ import {
   type CoursebinUiRequest,
 } from "../../../../packages/contracts/src/coursebin.js";
 import "./coursebin.css";
+import { parseCoursebinPreview } from "./preview.js";
 
 const available = () => typeof chrome !== "undefined" && !!chrome.runtime?.id;
 async function request(
@@ -28,7 +29,7 @@ async function request(
     ...value,
   });
   if (!response) throw new Error("Coursebin background did not reply.");
-  if (!response.ok)
+  if (response.ok !== true)
     throw new CoursebinError(
       failureCode.safeParse(response.code).data ?? "UI_CHANGED",
     );
@@ -69,9 +70,14 @@ export function CoursebinAction({
   const [now, setNow] = useState(Date.now());
   const contextKey = JSON.stringify(context);
   const revision = useRef(0);
+  const operation = useRef(false);
   useEffect(() => {
     revision.current++;
     setPreview(undefined);
+    setError("");
+    return () => {
+      revision.current++;
+    };
   }, [contextKey, draft.id]);
   useEffect(() => {
     if (reviewOwner && reviewOwner !== draft.id) {
@@ -85,6 +91,8 @@ export function CoursebinAction({
     return () => clearInterval(timer);
   }, [preview]);
   async function reviewDraft() {
+    if (operation.current || disabled || !available()) return;
+    operation.current = true;
     onReview?.(draft.id);
     setPhase("checking");
     onBusy(true);
@@ -98,25 +106,35 @@ export function CoursebinAction({
         context,
       });
       if (currentRevision === revision.current) {
+        const parsed = parseCoursebinPreview(value.preview, draft, context);
         setNow(Date.now());
-        setPreview(value.preview);
+        setPreview(parsed);
       }
     } catch (e) {
-      setError(
-        e instanceof CoursebinError && e.code === "STALE_PROPOSAL"
-          ? "This course data is stale. Use Refresh data and recheck in My planner, then review the same sections again."
-          : e instanceof Error
-            ? e.message
-            : "Could not inspect WebReg.",
-      );
+      if (currentRevision === revision.current)
+        setError(
+          e instanceof CoursebinError && e.code === "STALE_PROPOSAL"
+            ? "This course data is stale. Use Refresh data and recheck in My planner, then review the same sections again."
+            : e instanceof Error
+              ? e.message
+              : "Could not inspect WebReg.",
+        );
     } finally {
+      operation.current = false;
       setPhase("idle");
       onBusy(false);
     }
   }
   async function add() {
-    if (!preview || preview.blockers.length || Date.now() >= preview.expires_at)
+    if (
+      operation.current ||
+      disabled ||
+      !preview ||
+      preview.blockers.length ||
+      Date.now() >= preview.expires_at
+    )
       return;
+    operation.current = true;
     const ticket = preview.ticket;
     setPhase("adding");
     onBusy(true);
@@ -132,6 +150,7 @@ export function CoursebinAction({
           : "The run's reply was interrupted. Check the coursebin result in chat and inspect WebReg before starting again.",
       );
     } finally {
+      operation.current = false;
       setPhase("idle");
       onBusy(false);
     }
@@ -260,16 +279,27 @@ export function CoursebinLog({
   useEffect(() => {
     if (!available()) return;
     let mounted = true;
+    let polling = false;
+    let requested = false;
     const refresh = async () => {
+      if (!mounted) return;
+      requested = true;
+      if (polling) return;
+      polling = true;
       try {
-        const value = await request({ method: "status" });
-        if (mounted) {
-          busyRef.current(value.active ?? false);
-          if (value.report)
-            reportRef.current(coursebinReport.parse(value.report));
-        }
+        do {
+          requested = false;
+          const value = await request({ method: "status" });
+          if (mounted) {
+            busyRef.current(value.active ?? false);
+            if (value.report)
+              reportRef.current(coursebinReport.parse(value.report));
+          }
+        } while (mounted && requested);
       } catch {
         /* Explicit actions show connection errors; background recovery is read-only. */
+      } finally {
+        polling = false;
       }
     };
     const changed = (

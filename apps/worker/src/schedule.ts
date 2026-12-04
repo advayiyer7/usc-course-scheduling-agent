@@ -73,8 +73,15 @@ export async function runScheduledRefresh(
       ? Date.parse(base.started_at) + policy.intervalMs
       : clock();
     await store.db.query(
-      "INSERT INTO refresh_schedules(term,next_at) VALUES($1,$2) ON CONFLICT DO NOTHING",
-      [term, due],
+      `INSERT INTO refresh_schedules(term,next_at,interval_ms) VALUES($1,$2,$3)
+       ON CONFLICT (term) DO UPDATE SET
+         next_at=CASE WHEN refresh_schedules.failures>0 THEN refresh_schedules.next_at
+           WHEN refresh_schedules.last_success_at IS NOT NULL THEN
+             (EXTRACT(EPOCH FROM refresh_schedules.last_success_at::timestamptz)*1000)::bigint + EXCLUDED.interval_ms
+           ELSE EXCLUDED.next_at END,
+         interval_ms=EXCLUDED.interval_ms
+       WHERE refresh_schedules.interval_ms IS DISTINCT FROM EXCLUDED.interval_ms`,
+      [term, due, policy.intervalMs],
     );
   }
   const due = () =>
@@ -94,13 +101,14 @@ export async function runScheduledRefresh(
     try {
       const snapshot = await refreshTerm(store, source, job.term, owner);
       await store.db.query(
-        "UPDATE refresh_schedules SET next_at=$1,failures=0,last_success_at=$2,last_error=NULL WHERE term=$3 AND EXISTS (SELECT 1 FROM worker_lease WHERE id=1 AND owner=$4 AND expires_at>$5)",
+        "UPDATE refresh_schedules SET next_at=$1,failures=0,last_success_at=$2,last_error=NULL,interval_ms=$6 WHERE term=$3 AND EXISTS (SELECT 1 FROM worker_lease WHERE id=1 AND owner=$4 AND expires_at>$5)",
         [
           clock() + policy.intervalMs,
           new Date(clock()).toISOString(),
           job.term,
           owner,
           Date.now(),
+          policy.intervalMs,
         ],
       );
       return snapshot;

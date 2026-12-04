@@ -14,7 +14,7 @@ npm run build
 npm run companion:install
 ```
 
-The installer checks for the built companion and the pinned runtime. It registers the native host `edu.usc.course_planner` for your user account. It does not sign you in or open a browser. Keep this checkout and the Node executable at their installed locations; the launcher uses absolute paths. After moving the checkout or replacing Node, rebuild and run the installer again.
+The installer checks the built companion, supported Node version and pinned runtime, including the native executable for your platform. Its version probe uses a temporary signed-out profile and makes no model request. It registers the native host `edu.usc.course_planner` for your user account. It does not sign you in or open a browser. Keep this checkout and the Node executable at their installed locations; the launcher uses absolute paths. After moving the checkout or replacing Node, rebuild and run the installer again.
 
 1. Open Chrome's Extensions page (`chrome://extensions`) and enable **Developer mode**.
 2. Select **Load unpacked**, then select `apps/extension/build` inside this checkout.
@@ -77,10 +77,13 @@ The installer refuses to overwrite or delete an unrelated, modified, or linked r
 | Symptom | Check |
 |---|---|
 | Native host not found | Run the installer as the same OS user running Chrome; confirm the correct browser user data root and extension ID, then reload the extension. |
-| Native host cannot start | Run `npm ci`, `npm run build`, and the installer again. Check whether the repository or Node installation moved. |
+| Native host cannot start | Run `npm ci`, `npm run build`, and the installer again. Check whether the repository or Node installation moved. Do not omit optional npm dependencies: the pinned Codex runtime needs its platform executable. |
+| Companion profile or configuration is rejected | The app requires private, owned directories and an unlinked configuration file. Inspect `~/.usc-course-planner` without sharing account contents; preserve your data before correcting links or ownership. |
 | Course service unavailable | Start `npm run dev` and confirm semester data was imported. |
 | Signed in but AI requests fail | Check Codex entitlement, organization approval, network connectivity and account usage limits. |
 | Reinstall/uninstall reports a collision | Review the exact path in the error; the installer will preserve files it cannot identify as its own. |
+
+The companion serializes profile-lock recovery so simultaneous browser windows cannot both start against one account profile. An existing live process keeps the lock. A malformed lock or a leftover `~/.usc-course-planner/companion.lock.guard` fails closed. After an abrupt crash, close all planner connections and verify that the PID recorded in the guard is no longer running before removing that guard file; never remove a live process's lock. Normal shutdown removes the owned lock after the runtime exits.
 
 The installer tests use temporary directories and a synthetic host to check macOS/Linux path selection, shell argument forwarding, ownership and uninstall behavior. Real Chrome native-host operation and account sign-in must be verified with the complete companion build; passing installer tests alone does not establish end-to-end compatibility.
 

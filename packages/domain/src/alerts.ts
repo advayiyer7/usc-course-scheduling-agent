@@ -209,7 +209,8 @@ export class AlertService {
   }
   async confirm(profile: string, raw: unknown) {
     const r = confirmOpening.parse(raw),
-      revision = hash(planIdentity(r.plan));
+      revision = hash(planIdentity(r.plan)),
+      attemptAt = stamp();
     const w = await this.db.transaction(async (tx) => {
       const p = await this.lockProfile(tx, profile);
       const [row] = await tx.query<{
@@ -271,16 +272,38 @@ export class AlertService {
             warning:
               "Waiting for fresh USC public data. No registration has been submitted.",
           }),
-          stamp(),
+          attemptAt,
         ],
       );
       return watch.data;
     });
     // This uses the existing queue/coalescing/cooldown. No new source client or per-student polling budget.
-    await this.courses.call("request_refresh", {
-      term_code: w.plan.term_code,
-      course_codes: [w.course_code],
-    });
+    try {
+      const result = await this.courses.call("request_refresh", {
+        term_code: w.plan.term_code,
+        course_codes: [w.course_code],
+      });
+      if (result.error) throw new Error("Refresh was not accepted");
+    } catch {
+      // Do not leave a failed queue request looking like an active source check.
+      // A concurrent dismissal, plan change or later attempt retains precedence.
+      await this.db.query(
+        `UPDATE alert_events SET data=jsonb_set(jsonb_set(data,'{status}','"unavailable"'),'{warning}',$4::jsonb)
+         WHERE profile_id=$1 AND id=$2 AND check_started_at=$3 AND data->>'status'='checking'`,
+        [
+          profile,
+          r.event_id,
+          attemptAt,
+          JSON.stringify(
+            "Could not request fresh course data. Retry the check or refresh your planner.",
+          ),
+        ],
+      );
+      throw new AlertError(
+        503,
+        "Could not request fresh course data. Retry the check or refresh your planner.",
+      );
+    }
   }
   async dismiss(profile: string, id: string) {
     await this.db.query(
@@ -324,7 +347,18 @@ export class AlertService {
           (e.selected_watch_id && !w)
         )
           e.status = "invalidated";
-        else if (e.status === "checking" && w) {
+        else if (
+          ["open", "full", "cancelled"].includes(e.status) &&
+          (!e.checked_at ||
+            !Number.isFinite(Date.parse(e.checked_at)) ||
+            Date.now() - Date.parse(e.checked_at) > 300_000 ||
+            Date.parse(e.checked_at) > Date.now() + 60_000)
+        ) {
+          e.status = "unavailable";
+          e.current_seats = null;
+          e.warning =
+            "This availability check is out of date. Check again before treating the section as open.";
+        } else if (e.status === "checking" && w) {
           const s = await this.courses.store.current(w.plan.term_code);
           const [record] = s
             ? await this.db.query<{ data: Section; course: Course }>(
@@ -410,7 +444,7 @@ export class AlertService {
         completeness: "active_watches_and_latest_50_events",
         warnings: [
           "Forwarded email sender authenticity has not been verified. Confirm the original alert yourself.",
-          "Opening events expire after seven days. Active watches remain until cancelled. No email bodies, account links or USC credentials are stored.",
+          "Opening events stop being actionable after 30 minutes and are deleted after seven days. Active watches remain until cancelled. No email bodies, account links or USC credentials are stored.",
           "Registration checkout automation is not enabled.",
         ],
       },

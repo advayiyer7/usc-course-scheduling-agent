@@ -16,6 +16,7 @@ import {
   type BinSnapshot,
   type CoursebinPreview,
   type CoursebinReport,
+  type FailureCode,
 } from "../../../../packages/contracts/src/coursebin.js";
 import { executeCoursebin, interruptReport } from "./controller.js";
 import { allowedPage } from "./dom.js";
@@ -60,6 +61,22 @@ export async function withWebregReview<T>(
   }
 }
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+async function contentReply<T>(
+  reply: Promise<T>,
+  code: FailureCode,
+): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      reply,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new CoursebinError(code)), 15000);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
 async function lastReport() {
   const stored = journal.safeParse(
     (await chrome.storage.session.get(journalKey))[journalKey],
@@ -92,15 +109,16 @@ async function inspect(
   expectedDocument?: string,
 ) {
   await checkTab(id, url);
-  const raw = await chrome.tabs
-    .sendMessage(
+  const raw = await contentReply(
+    chrome.tabs.sendMessage(
       id,
       { channel: COURSEBIN_CHANNEL, method: "inspect", term_code: term },
       { frameId: 0 },
-    )
-    .catch(() => {
-      throw new CoursebinError("UI_CHANGED");
-    });
+    ),
+    "UI_CHANGED",
+  ).catch(() => {
+    throw new CoursebinError("UI_CHANGED");
+  });
   if (raw?.ok === false) throw new CoursebinError(failureCode.parse(raw.code));
   const value = inspection.parse(raw);
   if (expectedDocument && value.document_id !== expectedDocument)
@@ -243,19 +261,22 @@ async function execute(ticket: string) {
         if (!loaded) throw new CoursebinError("UI_CHANGED");
         const selected = fresh.data.sections.find((s) => s.id === section)!;
         // Exactly one dispatch; timeouts are reconciled by reading the bin, never retried here.
-        const reply = await chrome.tabs.sendMessage(
-          p.tabId,
-          {
-            channel: COURSEBIN_CHANNEL,
-            method: "add",
-            term_code: report.term_code,
-            section_id: section,
-            requested_courses: [selected.course_key],
-            document_id: documentId,
-            expected_bin: expected,
-            expires_at: Date.now() + 15000,
-          },
-          { frameId: 0 },
+        const reply = await contentReply(
+          chrome.tabs.sendMessage(
+            p.tabId,
+            {
+              channel: COURSEBIN_CHANNEL,
+              method: "add",
+              term_code: report.term_code,
+              section_id: section,
+              requested_courses: [selected.course_key],
+              document_id: documentId,
+              expected_bin: expected,
+              expires_at: Date.now() + 15000,
+            },
+            { frameId: 0 },
+          ),
+          "UNCONFIRMED",
         );
         await checkTab(p.tabId, url);
         if (reply?.ok !== true) throw new CoursebinError("UNCONFIRMED");
