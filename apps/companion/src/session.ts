@@ -49,14 +49,17 @@ export class CompanionSession {
   private messages = new Map<string, string>();
   private seenRequests = new Set<string>();
   private queue: Promise<void> = Promise.resolve();
+  private queuedTools = 0;
+  private closed = false;
   constructor(
     private rpc: Rpc,
     private tools: CourseTools,
-    private emit: (value: CompanionEvent) => void,
+    private publish: (value: CompanionEvent) => void,
     private workspace: string,
     private turnTimeoutMs = 180000,
   ) {
     rpc.on("notification", (packet) => {
+      if (this.closed) return;
       void this.notification(packet.method, packet.params).catch(() =>
         this.fail(
           "Codex returned an unexpected event. Reconnect the companion.",
@@ -64,10 +67,19 @@ export class CompanionSession {
       );
     });
     rpc.on("request", (packet) => {
+      if (this.closed) return;
       if (packet.method !== "item/tool/call") {
         rpc.reject(packet.id);
         return;
       }
+      if (this.queuedTools >= 30) {
+        this.fail(
+          "Too many pending scheduling requests. Reconnect the companion.",
+        );
+        this.close();
+        return;
+      }
+      this.queuedTools++;
       const epoch = this.epoch;
       this.queue = this.queue
         .then(() => this.executeTool(packet.id, packet.params, epoch))
@@ -75,13 +87,20 @@ export class CompanionSession {
           this.fail(
             "Scheduling tool execution failed. Reconnect before retrying.",
           ),
-        );
+        )
+        .finally(() => {
+          this.queuedTools--;
+        });
     });
     rpc.on("closed", () =>
       this.fail("Codex disconnected. Reconnect the companion."),
     );
   }
+  private emit(value: CompanionEvent) {
+    if (!this.closed) this.publish(value);
+  }
   async handle(raw: unknown) {
+    if (this.closed) return;
     const parsed = companionRequest.safeParse(raw);
     if (!parsed.success) {
       this.emit({ type: "error", message: "Invalid companion request" });
@@ -344,6 +363,7 @@ export class CompanionSession {
               : "Scheduling request failed",
       };
     }
+    if (this.closed) return;
     this.rpc.reply(id, {
       contentItems: [{ type: "inputText", text: JSON.stringify(result) }],
       success,
@@ -352,7 +372,7 @@ export class CompanionSession {
   private async notification(method: string, raw: unknown) {
     const p = object.parse(raw ?? {});
     if (method === "account/login/completed") {
-      if (p.loginId !== this.loginId) return;
+      if (!this.loginId || p.loginId !== this.loginId) return;
       this.loginId = undefined;
       this.emit({ type: "login_complete", success: p.success === true });
       this.reset();
@@ -439,6 +459,7 @@ export class CompanionSession {
     this.messages.clear();
   }
   private fail(message: string) {
+    if (this.closed) return;
     this.epoch++;
     this.finish();
     this.emit({ type: "error", message });
@@ -449,8 +470,10 @@ export class CompanionSession {
     });
   }
   close() {
+    if (this.closed) return;
+    this.closed = true;
     this.reset();
     this.rpc.close();
-    void this.tools.close();
+    void this.tools.close().catch(() => {});
   }
 }
