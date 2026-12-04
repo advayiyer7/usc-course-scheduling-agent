@@ -66,13 +66,22 @@ async function fixture() {
     "package.json",
   );
   await put(runtime, '{"version":"0.153.4"}');
+  const runtimeEntry = join(dirname(runtime), "bin", "codex.js");
+  await put(runtimeEntry, 'process.stdout.write("codex-cli 0.153.4\\n");');
   const options: InstallerOptions = {
     homeDir,
     repositoryRoot,
     nodePath,
     platform: "darwin",
   };
-  return { directory, options, entry, runtime, paths: companionPaths(options) };
+  return {
+    directory,
+    options,
+    entry,
+    runtime,
+    runtimeEntry,
+    paths: companionPaths(options),
+  };
 }
 
 describe("companion installer", () => {
@@ -267,7 +276,14 @@ describe("companion installer", () => {
     });
   });
 
-  it.each(["entry", "version", "node"] as const)(
+  it.each([
+    "entry",
+    "version",
+    "node",
+    "runtime",
+    "node-version",
+    "runtime-version",
+  ] as const)(
     "checks %s prerequisites before creating a registration",
     async (failure) => {
       const f = await fixture();
@@ -276,6 +292,20 @@ describe("companion installer", () => {
         await writeFile(f.runtime, '{"version":"0.1.0"}');
       if (failure === "node")
         f.options.nodePath = join(f.directory, "missing-node");
+      if (failure === "runtime") await rm(f.runtimeEntry);
+      if (failure === "runtime-version")
+        await writeFile(
+          f.runtimeEntry,
+          'process.stdout.write("codex-cli 0.1.0\\n");',
+        );
+      if (failure === "node-version") {
+        f.options.nodePath = join(f.directory, "outdated-node");
+        await writeFile(
+          f.options.nodePath,
+          "#!/bin/sh\nprintf 'v22.0.0\\n'\n",
+          { mode: 0o700 },
+        );
+      }
       await expect(installCompanion(f.options)).rejects.toThrow(
         "npm ci and npm run build",
       );
