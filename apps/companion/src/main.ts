@@ -13,6 +13,7 @@ if (process.argv[2] !== EXTENSION_ORIGIN + "/") process.exit(1);
 const profile = join(homedir(), ".usc-course-planner");
 const lockPath = join(profile, "companion.lock");
 const lifetime = new AbortController();
+let runtimePromise: ReturnType<typeof startRuntime> | undefined;
 let ownedLock = false,
   session: CompanionSession | undefined,
   ending = false;
@@ -30,6 +31,8 @@ async function shutdown() {
   ending = true;
   lifetime.abort();
   session?.close();
+  const runtime = await runtimePromise?.catch(() => undefined);
+  await runtime?.rpc.shutdown();
   if (
     ownedLock &&
     (await readFile(lockPath, "utf8").catch(() => "")) === String(process.pid)
@@ -68,9 +71,10 @@ try {
   await lock.writeFile(String(process.pid));
   await lock.close();
   ownedLock = true;
-  const { rpc, workspace } = await startRuntime(profile, lifetime.signal);
+  runtimePromise = startRuntime(profile, lifetime.signal);
+  const { rpc, workspace } = await runtimePromise;
   if (ending) {
-    rpc.close();
+    await rpc.shutdown();
     process.exit(0);
   }
   session = new CompanionSession(rpc, new McpCourseTools(), emit, workspace);

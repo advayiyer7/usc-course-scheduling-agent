@@ -91,14 +91,15 @@ export async function startRuntime(profile: string, signal?: AbortSignal) {
       env,
       stdio: ["pipe", "pipe", "pipe"],
       windowsHide: true,
+      detached: process.platform !== "win32",
       signal,
     },
   );
-  const rpc = new AppServerRpc(child);
+  const rpc = new AppServerRpc(child, 20000, process.platform !== "win32");
   try {
     await rpc.initialize();
   } catch (e) {
-    rpc.close();
+    await rpc.shutdown();
     throw e;
   }
   return { rpc, workspace };
