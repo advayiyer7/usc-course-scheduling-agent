@@ -27,6 +27,9 @@ export class UscClient {
           redirect: "error",
           headers: { Accept: "application/json" },
         });
+        // Release rejected response bodies before backoff or the shared access
+        // pause; otherwise repeated failures can exhaust the connection pool.
+        if (!res.ok) await res.body?.cancel();
         if ([401, 403].includes(res.status)) {
           await this.store.pauseSource(Date.now() + 3600000);
           throw new AppError(
@@ -64,29 +67,36 @@ export class UscClient {
           );
         }
         const declared = Number(res.headers.get("content-length"));
-        if (declared > 20_000_000)
+        if (declared > 20_000_000) {
+          await res.body?.cancel();
           throw new AppError(
             "SOURCE_UNAVAILABLE",
             "Source response too large.",
           );
+        }
         // Consume under the same fetch abort deadline, with a streaming size limit.
         const reader = res.body?.getReader();
         if (!reader)
           throw new AppError("SOURCE_UNAVAILABLE", "Empty source body");
         const chunks: Uint8Array[] = [];
         let length = 0;
-        for (;;) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          length += value.length;
-          if (length > 20_000_000) {
-            await reader.cancel();
-            throw new AppError(
-              "SOURCE_UNAVAILABLE",
-              "Source response too large.",
-            );
+        try {
+          for (;;) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            length += value.length;
+            if (length > 20_000_000)
+              throw new AppError(
+                "SOURCE_UNAVAILABLE",
+                "Source response too large.",
+              );
+            chunks.push(value);
           }
-          chunks.push(value);
+        } finally {
+          // Cancellation may itself reject after an abort. Preserve the
+          // original failure while always releasing the reader's lock.
+          await reader.cancel().catch(() => {});
+          reader.releaseLock();
         }
         const payload: unknown = JSON.parse(
           Buffer.concat(chunks).toString("utf8"),
