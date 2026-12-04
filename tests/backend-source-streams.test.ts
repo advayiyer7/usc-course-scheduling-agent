@@ -45,6 +45,19 @@ it("cancels oversized declared bodies without downloading them", async () => {
   expect(body.locked).toBe(false);
 });
 
+it("preserves access denial when cancelling an already failed response body", async () => {
+  const body = new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.error(new Error("Fixture transport failed after headers"));
+    },
+  });
+  const source = client(new Response(body, { status: 403 }));
+  await expect(source.programs(20263)).rejects.toMatchObject({
+    code: "SOURCE_ACCESS_DENIED",
+  });
+  expect(source.requestCount).toBe(1);
+});
+
 it("enforces the streaming limit when Content-Length is absent and releases its reader", async () => {
   const { body, cancel } = openStream(new Uint8Array(20_000_001));
   await expect(client(new Response(body)).programs(20263)).rejects.toThrow(

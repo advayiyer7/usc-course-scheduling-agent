@@ -29,7 +29,7 @@ export class UscClient {
         });
         // Release rejected response bodies before backoff or the shared access
         // pause; otherwise repeated failures can exhaust the connection pool.
-        if (!res.ok) await res.body?.cancel();
+        if (!res.ok) await res.body?.cancel().catch(() => {});
         if ([401, 403].includes(res.status)) {
           await this.store.pauseSource(Date.now() + 3600000);
           throw new AppError(
@@ -68,7 +68,7 @@ export class UscClient {
         }
         const declared = Number(res.headers.get("content-length"));
         if (declared > 20_000_000) {
-          await res.body?.cancel();
+          await res.body?.cancel().catch(() => {});
           throw new AppError(
             "SOURCE_UNAVAILABLE",
             "Source response too large.",
