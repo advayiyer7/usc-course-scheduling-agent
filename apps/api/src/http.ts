@@ -5,6 +5,7 @@ import { makeMcp } from "./mcp.js";
 import type { CourseService } from "../../../packages/domain/src/service.js";
 import {
   inputs,
+  type errorResult,
   type ToolName,
 } from "../../../packages/contracts/src/index.js";
 import { resolve } from "node:path";
@@ -21,6 +22,7 @@ const errorStatuses: Record<string, number> = {
   SOURCE_UNAVAILABLE: 503,
   SOURCE_ACCESS_DENIED: 503,
   VALIDATION_INDETERMINATE: 422,
+  RESPONSE_TOO_LARGE: 413,
 };
 
 export function createApp(
@@ -110,11 +112,12 @@ export function createApp(
         .json({ error: { code: "NOT_FOUND", message: "Unknown tool." } });
     const result = await service.call(name as ToolName, req.body);
     if ("error" in result) {
-      const retry = result.error.retry_after_seconds;
+      const failure = result.error as ReturnType<typeof errorResult>["error"];
+      const retry = failure.retry_after_seconds;
       if (retry !== undefined && Number.isFinite(retry) && retry > 0)
         res.setHeader("Retry-After", String(Math.ceil(retry)));
       return void res
-        .status(errorStatuses[result.error.code] ?? 500)
+        .status(errorStatuses[failure.code] ?? 500)
         .json(result);
     }
     res.json(result);
