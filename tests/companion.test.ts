@@ -1,7 +1,7 @@
-import { EventEmitter } from "node:events";
+import { EventEmitter, once } from "node:events";
 import { randomUUID } from "node:crypto";
 import { spawn } from "node:child_process";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { AppServerRpc, type Rpc } from "../apps/companion/src/rpc.js";
 import { NativeDecoder, encodeNative } from "../apps/companion/src/framing.js";
 import {
@@ -349,15 +349,46 @@ describe("companion workflow", () => {
   });
 });
 describe("app-server process boundary", () => {
-  it("correlates replies and bounds hung requests", async () => {
+  it("correlates simultaneous replies across the real process boundary", async () => {
     const child = spawn(process.execPath, [
       "-e",
-      'process.stdin.on("data",d=>{for(const l of d.toString().trim().split("\\n")){const m=JSON.parse(l);if(m.method==="echo")process.stdout.write(JSON.stringify({id:m.id,result:m.params})+"\\n")}})',
+      'require("node:readline").createInterface({input:process.stdin}).on("line",line=>{const m=JSON.parse(line);process.stdout.write(JSON.stringify({id:m.id,result:m.params})+"\\n")})',
+    ]);
+    const rpc = new AppServerRpc(child);
+    try {
+      const replies = await Promise.all([
+        rpc.request("echo", { value: 1 }),
+        rpc.request("echo", { value: 2 }),
+      ]);
+      expect(replies).toEqual([{ value: 1 }, { value: 2 }]);
+    } finally {
+      await rpc.shutdown();
+    }
+  });
+  it("rejects a hung request at its deadline without depending on process startup speed", async () => {
+    const child = spawn(process.execPath, [
+      "-e",
+      'process.stdin.on("data",()=>{});process.stdout.write(JSON.stringify({method:"ready"})+"\\n")',
     ]);
     const rpc = new AppServerRpc(child, 100);
-    cleanup.push(() => rpc.close());
-    expect(await rpc.request("echo", { value: 1 })).toEqual({ value: 1 });
-    await expect(rpc.request("hang", {})).rejects.toThrow("timed out");
+    // Full-suite contention can delay Node startup; it is not a request timeout.
+    await once(rpc, "notification");
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      let settled = false;
+      const request = rpc.request("hang", {}).finally(() => {
+        settled = true;
+      });
+      const rejected = expect(request).rejects.toThrow("timed out");
+      await vi.advanceTimersByTimeAsync(99);
+      expect(settled).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      await rejected;
+      expect(settled).toBe(true);
+    } finally {
+      await rpc.shutdown();
+      vi.useRealTimers();
+    }
   });
   it("sanitizes provider errors and rejects pending calls on process exit", async () => {
     const child = spawn(process.execPath, [
