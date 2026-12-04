@@ -54,6 +54,10 @@ Set `DATABASE_URL=postgres://usc:usc@127.0.0.1:5432/usc` in `.env`, ingest/impor
 
 The worker drains user-requested, coalesced refresh jobs and automatically reconciles cached current/upcoming semesters every 24 hours while it is running. The interval and eligible terms are configurable; see [semester cache and scheduled refreshes](semester-cache.md). Full and targeted refreshes share the same upstream request budget, and failures preserve the previous good snapshot. An empty cache needs an initial import/ingestion or an explicit configured term. Automatic discovery of newly published semesters, authoritative active/archive classification, snapshot retention/pruning, and a hosted worker remain follow-up work.
 
+## Local diagnostics
+
+Run `npm run doctor` after starting the backend. It checks the Node version, local configuration, built extension/companion files, backend connection, and whether any semester is cached. It does not open a second database process, contact USC, send mail, print credentials, or make AI requests. A warning about AI means sign-in/conversation verification is still manual. Set `API_URL` only to a loopback HTTP origin when using a non-default backend port.
+
 ## Verification
 
 ```sh
