@@ -75,3 +75,20 @@ it("fails cleanly when the backend is down and never echoes transport diagnostic
   ).toBe(true);
   expect(JSON.stringify(result)).not.toContain("private-diagnostic");
 });
+
+it("rejects source settings that would prevent application startup", async () => {
+  for (const env of [
+    { SOURCE_REQUEST_INTERVAL_MS: "0" },
+    { SOURCE_TIMEOUT_MS: "0" },
+    { SOURCE_MAX_ATTEMPTS: "99" },
+  ]) {
+    const checks = await diagnose({
+      root: "/missing",
+      env,
+      fetcher: vi.fn<typeof fetch>().mockRejectedValue(new Error("offline")),
+    });
+    expect(checks.find((c) => c.check === "configuration")!.status).toBe(
+      "fail",
+    );
+  }
+});

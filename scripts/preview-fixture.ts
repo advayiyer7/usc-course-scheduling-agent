@@ -24,7 +24,9 @@ export async function startFixtureServer(port = 0) {
   ]);
   fixture.checked_at = new Date().toISOString();
   await store.publish(20263, programs, [fixture]);
-  const server = createApp(new CourseService(store)).listen(port, "127.0.0.1");
+  const server = createApp(new CourseService(store), {
+    origins: port ? [`http://localhost:${port}`] : [],
+  }).listen(port, "127.0.0.1");
   try {
     await new Promise<void>((yes, no) => {
       server.once("listening", yes);

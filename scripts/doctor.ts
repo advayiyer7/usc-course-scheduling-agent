@@ -1,6 +1,7 @@
 import { access, readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
+import { sourcePolicy } from "../packages/db/src/config.js";
 import { mailConfig } from "../apps/api/src/mail-config.js";
 import { scheduledPolicy } from "../apps/worker/src/schedule.js";
 
@@ -49,6 +50,7 @@ export async function diagnose(
   );
   try {
     scheduledPolicy(env);
+    sourcePolicy(env);
     mailConfig(env);
     if (env.HOST && env.HOST !== "127.0.0.1") throw new Error();
     const port = Number(env.PORT ?? 3000);
@@ -62,7 +64,7 @@ export async function diagnose(
     add(
       "configuration",
       "fail",
-      "Invalid local configuration. Check HOST, PORT, SEMESTER_REFRESH_* and run npm run mail:check for optional mail settings.",
+      "Invalid local configuration. Check HOST, PORT, SOURCE_*, SEMESTER_REFRESH_* and run npm run mail:check for optional mail settings.",
     );
   }
   try {
