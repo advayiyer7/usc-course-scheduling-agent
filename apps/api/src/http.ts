@@ -11,6 +11,18 @@ import { resolve } from "node:path";
 import { AlertService } from "../../../packages/domain/src/alerts.js";
 import { alertRoutes } from "./alerts.js";
 
+const errorStatuses: Record<string, number> = {
+  INVALID_INPUT: 400,
+  NOT_FOUND: 404,
+  TERM_UNAVAILABLE: 404,
+  SNAPSHOT_UNAVAILABLE: 404,
+  SNAPSHOT_EXPIRED: 409,
+  RATE_LIMITED: 429,
+  SOURCE_UNAVAILABLE: 503,
+  SOURCE_ACCESS_DENIED: 503,
+  VALIDATION_INDETERMINATE: 422,
+};
+
 export function createApp(
   service: CourseService,
   options: {
@@ -97,7 +109,15 @@ export function createApp(
         .status(404)
         .json({ error: { code: "NOT_FOUND", message: "Unknown tool." } });
     const result = await service.call(name as ToolName, req.body);
-    res.status("error" in result ? 400 : 200).json(result);
+    if ("error" in result) {
+      const retry = result.error.retry_after_seconds;
+      if (retry !== undefined && Number.isFinite(retry) && retry > 0)
+        res.setHeader("Retry-After", String(Math.ceil(retry)));
+      return void res
+        .status(errorStatuses[result.error.code] ?? 500)
+        .json(result);
+    }
+    res.json(result);
   });
   app.post("/mcp", async (req, res) => {
     const server = makeMcp(service),
@@ -133,14 +153,29 @@ export function createApp(
       error: { type?: string },
       _req: express.Request,
       res: express.Response,
-      _next: express.NextFunction,
+      next: express.NextFunction,
     ) => {
-      res.status(error.type === "entity.too.large" ? 413 : 400).json({
-        error: {
-          code: "INVALID_INPUT",
-          message: "Request body is invalid or too large.",
-        },
-      });
+      if (res.headersSent) return next(error);
+      const invalidBody = [
+        "entity.parse.failed",
+        "entity.too.large",
+        "request.aborted",
+        "request.size.invalid",
+        "encoding.unsupported",
+        "charset.unsupported",
+      ].includes(error.type ?? "");
+      res
+        .status(
+          error.type === "entity.too.large" ? 413 : invalidBody ? 400 : 500,
+        )
+        .json({
+          error: {
+            code: invalidBody ? "INVALID_INPUT" : "INTERNAL_ERROR",
+            message: invalidBody
+              ? "Request body is invalid or too large."
+              : "The request could not be completed.",
+          },
+        });
     },
   );
   return app;
