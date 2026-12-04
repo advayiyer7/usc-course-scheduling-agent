@@ -25,7 +25,8 @@
     "companion:install": "node --import=tsx scripts/install-companion.ts",
     "smoke:native": "node --import=tsx scripts/smoke-native.ts",
     "mail:check": "node --env-file-if-exists=.env --import=tsx scripts/check-mail.ts",
-    "doctor": "node --env-file-if-exists=.env --import=tsx scripts/doctor.ts"
+    "doctor": "node --env-file-if-exists=.env --import=tsx scripts/doctor.ts",
+    "package:pilot": "node --import=tsx scripts/package-pilot.ts"
   },
   "dependencies": {
     "@electric-sql/pglite": "0.5.8",

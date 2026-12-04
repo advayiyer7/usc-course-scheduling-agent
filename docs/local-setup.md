@@ -78,3 +78,18 @@ Component checks can pass for the [reviewed Fall 2026 pilot profiles](component-
 CI runs fixture-backed tests against both PGlite and a dedicated PostgreSQL `usc_test` database. To repeat PostgreSQL tests locally, set `TEST_DATABASE_URL` to that dedicated test database; tests use isolated temporary schemas and remove only those schemas.
 
 The current cache holds two immutable dataset versions in one process. Cursors are signed with a process-local key, so restart or a future different replica requires restarting pagination. Replica-shared cursors and distributed client quotas must be designed before horizontal deployment.
+
+## Package an invited local pilot
+
+From a clean, committed checkout, run `npm run check` then `npm run package:pilot`.
+The package command writes an unpacked-extension ZIP, a committed-source archive,
+SHA-256 checksums and revision metadata under ignored `work/releases/<revision>`.
+It rejects linked files, source maps, unexpected build contents and missing script
+references. The source archive excludes untracked local state; never add private
+mail, authentication profiles or database files to Git.
+
+Extract the extension ZIP and use **Load unpacked** in Chrome. The companion still
+requires the source checkout, Node.js and the documented per-user installer; the
+extension ZIP is not a native installer. Rebuilding a revision does not overwrite
+an existing release archive. See `docs/release-readiness.md` for verified scope and
+remaining external launch checks.
