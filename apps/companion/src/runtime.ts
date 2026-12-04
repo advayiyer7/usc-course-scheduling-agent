@@ -1,9 +1,10 @@
 import { spawn } from "node:child_process";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { createRequire } from "node:module";
 import { CODEX_VERSION } from "../../../packages/contracts/src/companion.js";
 import { AppServerRpc } from "./rpc.js";
+import { prepareRuntimeProfile } from "./profile.js";
 
 export const disabledFeatures = [
   "shell_tool",
@@ -45,14 +46,10 @@ export async function startRuntime(profile: string, signal?: AbortSignal) {
     throw new Error(
       "Unsupported Codex runtime version. Run npm ci to restore the pinned version.",
     );
-  const workspace = join(profile, "workspace"),
-    codexHome = join(profile, "codex");
-  await mkdir(workspace, { recursive: true, mode: 0o700 });
-  await mkdir(codexHome, { recursive: true, mode: 0o700 });
   // This app-owned profile has no imported user config, MCP servers, skills or API keys.
   // Codex alone owns authentication files here. Never read or copy auth.json.
-  await writeFile(
-    join(codexHome, "config.toml"),
+  const { workspace, codexHome } = await prepareRuntimeProfile(
+    profile,
     [
       'forced_login_method = "chatgpt"',
       'web_search = "disabled"',
@@ -66,7 +63,6 @@ export async function startRuntime(profile: string, signal?: AbortSignal) {
       ...disabledFeatures.map((f) => `${f} = false`),
       "skip_host_skill_discovery = true",
     ].join("\n") + "\n",
-    { mode: 0o600 },
   );
   const env: NodeJS.ProcessEnv = { CODEX_HOME: codexHome };
   for (const key of [
@@ -90,7 +86,13 @@ export async function startRuntime(profile: string, signal?: AbortSignal) {
       "--listen",
       "stdio://",
     ],
-    { cwd: workspace, env, stdio: ["pipe", "pipe", "pipe"], windowsHide: true, signal },
+    {
+      cwd: workspace,
+      env,
+      stdio: ["pipe", "pipe", "pipe"],
+      windowsHide: true,
+      signal,
+    },
   );
   const rpc = new AppServerRpc(child);
   try {
