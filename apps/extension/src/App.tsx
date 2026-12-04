@@ -30,6 +30,7 @@ import {
 } from "./coursebin/CoursebinAction.js";
 import type { CoursebinReport } from "../../../packages/contracts/src/coursebin.js";
 import { refreshExactSelection } from "./planner-refresh.js";
+import { assertPlannerSelectionPresent } from "./planner-selection.js";
 import "./style.css";
 import { AlertsPanel } from "./alerts/AlertsPanel.js";
 import { CheckoutReview } from "./checkout/CheckoutReview.js";
@@ -292,14 +293,10 @@ export function App() {
           pinned,
           controller.signal,
         );
-        if (
-          restored.success &&
-          restored.data.ids.some(
-            (id) => !data.sections.some((s) => s.id === id),
-          )
-        )
-          throw new Error(
-            "Some saved sections are missing from this snapshot. The saved plan has been kept unchanged.",
+        if (restored.success)
+          assertPlannerSelectionPresent(
+            { courseCodes: restored.data.codes, sectionIds: restored.data.ids },
+            data,
           );
         if (!active) return;
         canSave.current = true;
@@ -521,14 +518,15 @@ export function App() {
         courses.map((c) => c.code),
         term,
       );
+      assertPlannerSelectionPresent(
+        { courseCodes: courses.map((c) => c.code), sectionIds: ids },
+        d,
+      );
       invalidateDrafts();
       setCourses(d.courses);
       setSections(d.sections);
       setVersion(d.meta?.snapshot_version);
       setMeta(d.meta);
-      setIds((prev) =>
-        prev.filter((id) => d.sections.some((s) => s.id === id)),
-      );
       setNotice(
         "Loaded the latest stored snapshot. Your selections will be checked automatically.",
       );
@@ -570,6 +568,10 @@ export function App() {
           ),
         readLatest: (signal) => retrieve(codes, term, undefined, signal),
       });
+      assertPlannerSelectionPresent(
+        { courseCodes: codes, sectionIds: ids },
+        data,
+      );
       if (g !== generation.current)
         throw new Error(
           "Your planner changed during refresh. Review the current selection and try again.",

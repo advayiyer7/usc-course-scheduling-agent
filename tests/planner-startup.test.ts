@@ -145,8 +145,31 @@ it("recovers an expired snapshot deliberately while preserving the exact section
 it("does not discard saved sections missing from a returned snapshot", async () => {
   stored = { ...saved, ids: ["99999"] };
   await mount();
-  expect(container.textContent).toContain("saved sections are missing");
+  expect(container.textContent).toContain("missing sections 99999");
   expect(container.textContent).toContain("Saved section IDs: 99999");
+  expect(set).not.toHaveBeenCalled();
+});
+
+it("keeps the loaded plan and pinned snapshot if Load latest loses a selected section", async () => {
+  await mount();
+  set.mockClear();
+  fetcher.mockImplementation(async (url, options) => {
+    if (url.endsWith("get_sections"))
+      return new Response(
+        JSON.stringify({
+          data: { items: [], next_cursor: null },
+          meta: { snapshot_version: latest },
+        }),
+      );
+    return backend(url, options);
+  });
+  await click("Load latest");
+  expect(container.textContent).toContain("missing sections 10001");
+  expect(
+    container.querySelector<HTMLInputElement>('input[type="checkbox"]')!
+      .checked,
+  ).toBe(true);
+  expect(stored).toMatchObject({ ids: ["10001"], version });
   expect(set).not.toHaveBeenCalled();
 });
 
