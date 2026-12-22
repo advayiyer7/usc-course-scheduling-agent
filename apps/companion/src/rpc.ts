@@ -31,11 +31,25 @@ export class AppServerRpc extends EventEmitter implements Rpc {
   >();
   private buffer = "";
   private closed = false;
+  private terminating = false;
+  private processClosed = false;
+  private terminationTimer: NodeJS.Timeout | undefined;
+  private exited: Promise<void>;
   constructor(
     private child: ChildProcessWithoutNullStreams,
     private timeoutMs = 20000,
+    private processGroup = false,
+    private shutdownGraceMs = 1000,
   ) {
     super();
+    this.exited = new Promise<void>((resolve) => {
+      child.once("close", () => {
+        this.processClosed = true;
+        clearTimeout(this.terminationTimer);
+        this.finish();
+        resolve();
+      });
+    });
     child.stdout.setEncoding("utf8");
     child.stdout.on("data", (chunk: string) => {
       try {
@@ -54,9 +68,10 @@ export class AppServerRpc extends EventEmitter implements Rpc {
     });
     // Runtime diagnostics can contain private data; drain without forwarding/logging.
     child.stderr.resume();
-    child.on("error", () => this.finish());
-    child.on("exit", () => this.finish());
-    child.stdin.on("error", () => this.finish());
+    child.on("error", () => this.close());
+    child.on("exit", () => this.close());
+    child.stdin.on("error", () => this.close());
+    child.stdout.on("end", () => this.close());
   }
   private receive(value: z.infer<typeof packet>) {
     if (value.method) {
@@ -145,8 +160,37 @@ export class AppServerRpc extends EventEmitter implements Rpc {
     this.pending.clear();
     this.emit("closed");
   }
+  private terminate(signal: NodeJS.Signals) {
+    if (this.processGroup && this.child.pid) {
+      // Only runtimes spawned into their own process group use this path.
+      // The CLI wrapper may own the native runtime as a child process.
+      try {
+        process.kill(-this.child.pid, signal);
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "ESRCH")
+          this.child.kill(signal);
+      }
+    } else this.child.kill(signal);
+  }
   close() {
     this.finish();
-    this.child.kill();
+    if (this.terminating) return;
+    this.terminating = true;
+    if (
+      this.processClosed ||
+      (!this.processGroup &&
+        (this.child.exitCode !== null || this.child.signalCode !== null))
+    )
+      return;
+    this.terminate("SIGTERM");
+    this.terminationTimer = setTimeout(
+      () => this.terminate("SIGKILL"),
+      this.shutdownGraceMs,
+    );
+    this.terminationTimer.unref();
+  }
+  async shutdown(): Promise<void> {
+    this.close();
+    await this.exited;
   }
 }

@@ -45,8 +45,7 @@ try {
     "PASS: pinned Codex initialized; account is signed out; restricted configuration and dynamic-tool thread accepted. No login or inference performed.",
   );
 } finally {
-  runtime?.rpc.close();
-  // Wait for the child to release its temporary profile before removal.
-  await new Promise((resolve) => setTimeout(resolve, 200));
+  // Wait for the runtime and its stdio to close before removing the profile.
+  await runtime?.rpc.shutdown();
   await rm(profile, { recursive: true, force: true });
 }

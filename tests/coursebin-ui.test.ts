@@ -125,6 +125,45 @@ afterEach(async () => {
 });
 
 describe("student-triggered draft card action", () => {
+  it("rejects malformed background previews before offering confirmation", async () => {
+    send.mockResolvedValueOnce({ ok: true, preview: { ticket: "invalid" } });
+    await render();
+    await click(button("Add to coursebin"));
+    expect(container.textContent).toContain("review could not be verified");
+    expect(container.querySelector(".coursebin-review")).toBeNull();
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+  it("rejects a preview for different exact sections even if its shape is valid", async () => {
+    preview.selection = { ...preview.selection, section_ids: ["99999"] };
+    preview.sections[0]!.section_id = "99999";
+    await render();
+    await click(button("Add to coursebin"));
+    expect(container.textContent).toContain("differs from your exact plan");
+    expect(container.querySelector(".coursebin-review")).toBeNull();
+  });
+  it("rejects duplicated display rows instead of confirming an ambiguous selection", async () => {
+    preview.sections.push({ ...preview.sections[0]! });
+    await render();
+    await click(button("Add to coursebin"));
+    expect(container.textContent).toContain("differs from your exact plan");
+    expect(container.querySelector(".coursebin-review")).toBeNull();
+  });
+  it("does not show a delayed preparation error after the planner changes", async () => {
+    let reject!: (reason: Error) => void;
+    send.mockImplementationOnce(
+      () =>
+        new Promise((_resolve, fail) => {
+          reject = fail;
+        }),
+    );
+    await render();
+    await click(button("Add to coursebin"));
+    await render(
+      planningContext.parse({ ...context, constraints: { earliest: "12:00" } }),
+    );
+    await act(async () => reject(new Error("Obsolete error")));
+    expect(container.textContent).not.toContain("Obsolete error");
+  });
   it("invalidates another card's review when the student reviews a new draft", async () => {
     const second = { ...draft, id: "55555555-5555-4555-8555-555555555555" };
     function Cards() {

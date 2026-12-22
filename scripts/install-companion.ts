@@ -1,22 +1,27 @@
 import { constants } from "node:fs";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import {
   access,
   lstat,
   mkdir,
+  mkdtemp,
   readFile,
   rename,
+  rm,
   stat,
   unlink,
   writeFile,
 } from "node:fs/promises";
-import { homedir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { createHash, randomUUID } from "node:crypto";
 import { EXTENSION_ORIGIN } from "../packages/contracts/src/extension.js";
+import { CODEX_VERSION } from "../packages/contracts/src/companion.js";
 
 const HOST_NAME = "edu.usc.course_planner";
-const CODEX_VERSION = "0.153.4";
+const run = promisify(execFile);
 const DESCRIPTION = "USC Course Planner companion (managed local pilot)";
 const LAUNCHER_MARKER = "# USC Course Planner native launcher v1";
 
@@ -193,6 +198,50 @@ async function replaceOwned(
   }
 }
 
+async function verifyExecutables(config: LauncherConfig): Promise<void> {
+  const { stdout } = await run(config.nodePath, ["--version"], {
+    timeout: 5000,
+    maxBuffer: 16384,
+  });
+  if (!/^v(?:24|25|26)\.\d+\.\d+\s*$/.test(stdout))
+    throw new Error("Use a supported Node.js version (>=24 and <27).");
+  // --version checks the platform-specific optional binary as well as its JS
+  // wrapper. A temporary runtime profile leaves the student's account untouched.
+  const profile = await mkdtemp(join(tmpdir(), "usc-companion-preflight-"));
+  try {
+    const result = await run(
+      config.nodePath,
+      [
+        join(
+          config.repositoryRoot,
+          "node_modules",
+          "@openai",
+          "codex",
+          "bin",
+          "codex.js",
+        ),
+        "--version",
+      ],
+      {
+        cwd: config.repositoryRoot,
+        timeout: 10000,
+        maxBuffer: 16384,
+        env: {
+          CODEX_HOME: profile,
+          PATH: process.env.PATH,
+          TMPDIR: process.env.TMPDIR,
+        },
+      },
+    );
+    if (result.stdout.trim() !== `codex-cli ${CODEX_VERSION}`)
+      throw new Error(
+        "The installed Codex executable does not match the pinned runtime.",
+      );
+  } finally {
+    await rm(profile, { recursive: true, force: true });
+  }
+}
+
 export async function installCompanion(options: InstallerOptions = {}) {
   const paths = companionPaths(options);
   // Validate both files before changing either. Uninstall does not require a surviving build/runtime.
@@ -259,6 +308,7 @@ export async function installCompanion(options: InstallerOptions = {}) {
     ) as { version?: string };
     if (runtime.version !== CODEX_VERSION)
       throw new Error(`Expected @openai/codex ${CODEX_VERSION}`);
+    await verifyExecutables(config);
   } catch (error) {
     throw new Error(
       `Companion prerequisites are missing or incompatible. Run npm ci and npm run build first. ${error instanceof Error ? error.message : ""}`,

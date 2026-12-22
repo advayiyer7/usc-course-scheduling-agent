@@ -5,8 +5,17 @@ export async function readPreferences(): Promise<unknown> {
   const value = localStorage.getItem(key);
   return value ? JSON.parse(value) : null;
 }
+let pendingSave: Promise<void> = Promise.resolve();
+
+/** Preserve edit order even when browser storage completes asynchronously. */
 export async function savePreferences(value: unknown) {
-  if (typeof chrome !== "undefined" && chrome.storage?.local)
-    await chrome.storage.local.set({ [key]: value });
-  else localStorage.setItem(key, JSON.stringify(value));
+  const snapshot = structuredClone(value);
+  const save = pendingSave.then(async () => {
+    if (typeof chrome !== "undefined" && chrome.storage?.local)
+      await chrome.storage.local.set({ [key]: snapshot });
+    else localStorage.setItem(key, JSON.stringify(snapshot));
+  });
+  // A failed write is reported to its caller, but must not block newer edits.
+  pendingSave = save.catch(() => {});
+  return save;
 }

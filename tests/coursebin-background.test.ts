@@ -227,6 +227,63 @@ afterEach(() => {
 });
 
 describe("coursebin background authorization boundary", () => {
+  it("bounds a lost inspection reply, releases the lock and ignores late read results", async () => {
+    vi.useFakeTimers();
+    const t = await setup();
+    const reply = deferred<unknown>();
+    t.api.tabs.sendMessage.mockImplementationOnce(() => reply.promise);
+    const pending = t.request({ method: "prepare", proposal: draft, context });
+    await vi.advanceTimersByTimeAsync(15001);
+    await expect(pending).resolves.toEqual({ ok: false, code: "UI_CHANGED" });
+    const next = await t.prepare();
+    reply.resolve({ ok: true, document_id: firstDocument, bin: initialBin() });
+    await Promise.resolve();
+    await expect(
+      t.request({ method: "execute", ticket: next.ticket }),
+    ).resolves.toMatchObject({ ok: true, report: { phase: "complete" } });
+    expect(t.additions()).toHaveLength(1);
+  });
+  it.each([false, true])(
+    "reconciles a lost add acknowledgement once (presence: %s) without retrying",
+    async (present) => {
+      vi.useFakeTimers();
+      const t = await setup();
+      const preview = await t.prepare();
+      const original = t.api.tabs.sendMessage.getMockImplementation()!;
+      t.api.tabs.sendMessage.mockImplementation(async (id, raw, options) => {
+        if ((raw as { method: string }).method !== "add")
+          return original(id, raw, options);
+        if (present)
+          t.h.bin.entries.push({
+            section_id: "10002",
+            course_code: "TEST200",
+            scheduled: false,
+            registered: false,
+          });
+        return new Promise(() => {});
+      });
+      const running = t.request({ method: "execute", ticket: preview.ticket });
+      await vi.advanceTimersByTimeAsync(15001);
+      await expect(running).resolves.toMatchObject({
+        ok: true,
+        report: {
+          phase: "stopped",
+          code: "UNCONFIRMED",
+          sections: [
+            { section_id: "10001", status: "already_present" },
+            { section_id: "10002", status: present ? "added" : "unconfirmed" },
+          ],
+        },
+      });
+      expect(t.additions()).toHaveLength(1);
+      await expect(t.request({ method: "status" })).resolves.toMatchObject({
+        active: false,
+      });
+      await expect(
+        t.request({ method: "execute", ticket: preview.ticket }),
+      ).resolves.toEqual({ ok: false, code: "STALE_PROPOSAL" });
+    },
+  );
   it("accepts only this extension's side-panel sender, excluding native, page, tab and other extension senders", async () => {
     const t = await setup();
     for (const from of [

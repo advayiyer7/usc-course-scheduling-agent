@@ -7,6 +7,7 @@ import { createApp } from "./http.js";
 import { AlertService } from "../../../packages/domain/src/alerts.js";
 import { startMailPilot } from "./mail-runtime.js";
 import { mailConfig } from "./mail-config.js";
+import { createShutdown } from "./shutdown.js";
 import { runOneJob } from "../../worker/src/ingest.js";
 import {
   runScheduledRefresh,
@@ -54,16 +55,20 @@ const timer = !process.env.DATABASE_URL
       }
     }, 2000)
   : undefined;
-async function shutdown() {
-  if (timer) clearInterval(timer);
-  server.close();
-  await stopMail();
-  while (busy) await new Promise((r) => setTimeout(r, 100));
-  await store.db.close();
-}
-process.once("SIGINT", () => {
-  void shutdown();
-});
-process.once("SIGTERM", () => {
-  void shutdown();
-});
+const shutdown = createShutdown(
+  server,
+  async () => {
+    if (timer) clearInterval(timer);
+    await stopMail();
+    while (busy) await new Promise((r) => setTimeout(r, 100));
+  },
+  () => store.db.close(),
+);
+const onSignal = () => {
+  void shutdown().catch(() => {
+    console.error("Local service shutdown failed.");
+    process.exitCode = 1;
+  });
+};
+process.once("SIGINT", onSignal);
+process.once("SIGTERM", onSignal);

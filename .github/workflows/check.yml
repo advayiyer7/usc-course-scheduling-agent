@@ -25,7 +25,15 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run check
+      - run: npm run smoke:pilot
       - run: npm run smoke:companion
       - run: npm test
         env:
           TEST_DATABASE_URL: postgres://usc:usc@127.0.0.1:5432/usc_test
+      - run: npm run package:pilot
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: local-pilot-${{ github.sha }}
+          path: work/releases/
+          if-no-files-found: error
+          retention-days: 14
